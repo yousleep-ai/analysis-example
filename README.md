@@ -127,27 +127,32 @@ are written in Python, as the examples are, and using them is optional.
 ## Helpers for Python
 
 [`yousleep-common`](https://pypi.org/project/yousleep-common/) on PyPI contains
-the platform's models and four functions that cover the steps every Python
+the platform's models and the functions that cover the steps every Python
 analysis would otherwise implement itself:
 
 ```python
 import mne
+from yousleep_common.cli.manifest import read_edf_header
 from yousleep_common.utils.manifest import load_manifest
 from yousleep_common.utils.analysis import select_channels
 from yousleep_common.utils.event_blocks import save_event_blocks
 
-manifest = load_manifest(path)                                            # validated, typed
-raw = mne.io.read_raw_edf(manifest.inputs.recording.path, preload=False)  # the header only
-selected = select_channels(manifest, header_labels=raw.ch_names)          # refuses the wrong file
-raw.pick([channel.index for channel in selected])                         # select by index
-raw.load_data()                                                           # the selected signals only
-save_event_blocks(manifest.outputs.events.path, events)                   # the encoding the portal reads
+manifest = load_manifest(manifest_file)                               # validated, typed
+path = manifest.inputs.recording.path
+labels = [signal.label for signal in read_edf_header(path).signals]   # every signal, in order
+selected = select_channels(manifest, header_labels=labels)            # refuses the wrong file
+wanted = {channel.source_name for channel in selected}
+raw = mne.io.read_raw_edf(path, include=sorted(wanted))               # the selected labels only
+opened = [i for i, label in enumerate(labels) if label in wanted]
+raw.pick([opened.index(channel.index) for channel in selected])       # select by index
+save_event_blocks(manifest.outputs.events.path, events)               # the encoding the portal reads
 ```
 
 | Helper | What it does |
 |---|---|
 | `load_manifest(path)` | Reads the manifest and validates it into a typed `AnalysisManifest` |
-| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type` and `slot`. The header labels passed in (`raw.ch_names` in MNE, `getSignalLabels()` in pyedflib) are compared with the manifest's `source_name` at each index. If they differ, the helper raises before any signal is read |
+| `read_edf_header(path)` | Reads a recording's header: the label, unit and sample rate of every signal, numbered as the manifest numbers them |
+| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file: MNE's `ch_names` and pyedflib's `getSignalLabels()` leave out an EDF+ file's annotation signals, which may stand anywhere, and MNE renames the channels of a repeated label. If they differ, the helper raises before any signal is read |
 | `channel_for_slot(selected, "EOG-L")` | Looks up a slot's channel by slot label, so that adding a slot to the configuration does not shift the ones after it |
 | `save_event_blocks(path, events)` | Encodes a list of `Event` as an events document and compresses it when the path ends in `.gz` |
 

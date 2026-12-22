@@ -23,6 +23,7 @@ from pathlib import Path
 
 # Import third-party packages
 import mne
+from yousleep_common.cli.manifest import read_edf_header
 from yousleep_common.models.events import Event
 from yousleep_common.utils.event_blocks import save_event_blocks
 from yousleep_common.utils.analysis import select_channels
@@ -91,14 +92,25 @@ def main():
 
     recording = manifest.inputs.recording
     logger.info("Reading EDF file %s...", recording.path)
-    edf_file = mne.io.read_raw_edf(recording.path, preload=False, verbose="ERROR")
 
     # Channels are selected by index, never by label: a file may repeat a
     # label and a user may rename a channel. `select_channels` checks that the
     # label at each index is the one the manifest names, and refuses the file
-    # if not — before any signal is read.
-    selected = select_channels(manifest, edf_file.ch_names)
-    edf_file.pick([channel.index for channel in selected])
+    # if not — before any signal is read. The labels are the header's own: an
+    # index counts every signal in it, and MNE's `ch_names` leaves out the
+    # annotation signals and renames the channels of a repeated label.
+    labels = [signal.label for signal in read_edf_header(recording.path).signals]
+    selected = select_channels(manifest, labels)
+
+    # Open the selected channels alone: MNE gives every channel it opens the
+    # highest sample rate among them, a channel dropped later included. A
+    # repeated label opens every channel that has it, so pick by position.
+    wanted = {channel.source_name for channel in selected}
+    edf_file = mne.io.read_raw_edf(
+        recording.path, include=sorted(wanted), preload=False, verbose="ERROR"
+    )
+    opened = [index for index, label in enumerate(labels) if label in wanted]
+    edf_file.pick([opened.index(channel.index) for channel in selected])
 
     sampling_rate = edf_file.info["sfreq"]
     # Output is attributed with the names the user knows, not the header labels.

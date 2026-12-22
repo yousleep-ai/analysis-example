@@ -15,6 +15,7 @@ from pathlib import Path
 
 # Import third-party packages
 import mne
+from yousleep_common.cli.manifest import read_edf_header
 from yousleep_common.models.events import Event
 from yousleep_common.utils.event_blocks import (
     blocks_to_events,
@@ -81,10 +82,15 @@ def main():
     # Read the EDF file the manifest names
     recording = manifest.inputs.recording
     logger.info("Reading EDF file %s...", recording.path)
-    edf_file = mne.io.read_raw_edf(recording.path, preload=False, verbose="ERROR")
     # By index, label-checked — see the staging example for why.
-    selected = select_channels(manifest, edf_file.ch_names)
-    edf_file.pick([channel.index for channel in selected])
+    labels = [signal.label for signal in read_edf_header(recording.path).signals]
+    selected = select_channels(manifest, labels)
+    wanted = {channel.source_name for channel in selected}
+    edf_file = mne.io.read_raw_edf(
+        recording.path, include=sorted(wanted), preload=False, verbose="ERROR"
+    )
+    opened = [index for index, label in enumerate(labels) if label in wanted]
+    edf_file.pick([opened.index(channel.index) for channel in selected])
 
     sampling_rate = edf_file.info["sfreq"]
     channel_names = [channel.name for channel in selected]
