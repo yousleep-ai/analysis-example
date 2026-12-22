@@ -14,6 +14,7 @@ from pathlib import Path
 
 import mne
 import yasa
+from yousleep_common.cli.manifest import read_edf_header
 from yousleep_common.models.events import Event
 from yousleep_common.utils.analysis import select_channels
 from yousleep_common.utils.event_blocks import save_event_blocks
@@ -34,13 +35,19 @@ def main() -> None:
     parser.add_argument("--manifest-file", required=True)
     manifest = load_manifest(parser.parse_args().manifest_file)
 
-    raw = mne.io.read_raw_edf(manifest.inputs.recording.path, preload=False, verbose="ERROR")
-    selected = select_channels(manifest, header_labels=raw.ch_names)  # refuses the wrong file
+    path = manifest.inputs.recording.path
+    labels = [signal.label for signal in read_edf_header(path).signals]
+    selected = select_channels(manifest, header_labels=labels)  # refuses the wrong file
+    # Open the selected channels alone: MNE gives every channel it opens the
+    # highest sample rate among them, a channel dropped later included.
+    wanted = {channel.source_name for channel in selected}
+    raw = mne.io.read_raw_edf(path, include=sorted(wanted), preload=False, verbose="ERROR")
+    opened = [index for index, label in enumerate(labels) if label in wanted]
+    raw.pick([opened.index(channel.index) for channel in selected])
     header = {}
-    for channel in selected:  # at most one EEG, one EOG and one EMG
-        header.setdefault(channel.type, raw.ch_names[channel.index])
-    raw.pick([channel.index for channel in selected])
-    raw.load_data()  # reads the selected channels only
+    for channel, name in zip(selected, raw.ch_names):  # at most one EEG, one EOG and one EMG
+        header.setdefault(channel.type, name)
+    raw.load_data()
 
     # YASA's classifiers with demographics need an age and a binary sex; any
     # other case (a value missing, "other", "unknown", an age YASA refuses)
