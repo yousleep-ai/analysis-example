@@ -1,7 +1,7 @@
 name: Publish
 
 # Publishes one project's image when a tag `<project>/v<version>` is pushed,
-# for example `yasa-sleep-staging/v1.0.3`. The job refuses a tag whose commit
+# for example `yasa-sleep-staging/v1.0.4`. The job refuses a tag whose commit
 # is not on main, whose version differs from the configuration's docker.tag,
 # or whose image tag already exists in the registry. It then builds the image
 # for linux/amd64, runs the conformance check against the recorded output and
@@ -16,7 +16,7 @@ permissions:
 
 env:
   # The yousleep-common release whose yousleep-verify runs the check.
-  TOOLS: "33.4.1"
+  TOOLS: "56.1.1"
 
 jobs:
   publish:
