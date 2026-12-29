@@ -9,6 +9,7 @@ YASA: Vallat R. and Walker M.P. (2021), eLife 10:e70092,
 https://github.com/raphaelvallat/yasa (BSD-3-Clause).
 """
 
+import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
@@ -29,6 +30,13 @@ STAGES = {
     "REM": "Sleep stage R",
 }
 
+# The units YASA can stage on, as the manifest names them -> volts, MNE's unit.
+VOLTS = {"V": 1.0, "mV": 1e-3, "uV": 1e-6}
+
+# The exit code for a channel in any other unit. docker.exit_codes in the
+# configuration says what it means, and the platform shows its message.
+NOT_A_VOLTAGE = 16
+
 
 def main() -> None:
     parser = ArgumentParser()
@@ -38,16 +46,32 @@ def main() -> None:
     path = manifest.inputs.recording.path
     labels = [signal.label for signal in read_edf_header(path).signals]
     selected = select_channels(manifest, header_labels=labels)  # refuses the wrong file
+    # YASA stages on amplitudes, so a channel whose unit is unknown is refused.
+    for channel in selected:
+        if channel.unit not in VOLTS:
+            print(f"The unit of the {channel.type} channel at index {channel.index} is "
+                  f"{channel.unit}, not a voltage ({', '.join(VOLTS)}).", file=sys.stderr)
+            sys.exit(NOT_A_VOLTAGE)
     # Open the selected channels alone: MNE gives every channel it opens the
     # highest sample rate among them, a channel dropped later included.
     wanted = {channel.source_name for channel in selected}
     raw = mne.io.read_raw_edf(path, include=sorted(wanted), preload=False, verbose="ERROR")
     opened = [index for index, label in enumerate(labels) if label in wanted]
+    # What MNE, pinned in requirements.txt, takes one unit of each channel to be, in volts.
+    read_as = raw._raw_extras[0]["units"]
+    corrections = [VOLTS[channel.unit] / read_as[opened.index(channel.index)]
+                   for channel in selected]
     raw.pick([opened.index(channel.index) for channel in selected])
     header = {}
     for channel, name in zip(selected, raw.ch_names):  # at most one EEG, one EOG and one EMG
         header.setdefault(channel.type, name)
     raw.load_data()
+    # MNE knows a voltage by three spellings, uV, µV and mV, and reads any other
+    # as volts, a million times too large for UV or a blank. The manifest's unit
+    # is the one the platform read, or a person corrected, so it decides.
+    for position, correction in enumerate(corrections):
+        if correction != 1:
+            raw.apply_function(lambda signal: signal * correction, picks=[position])
 
     # YASA's classifiers with demographics need an age and a binary sex; any
     # other case (a value missing, "other", "unknown", an age YASA refuses)

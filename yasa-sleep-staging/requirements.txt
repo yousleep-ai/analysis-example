@@ -152,5 +152,5 @@ urllib3==2.8.0
     # via requests
 yasa==0.7.0
     # via -r requirements.in
-yousleep-common==33.4.0
+yousleep-common==56.1.1
     # via -r requirements.in

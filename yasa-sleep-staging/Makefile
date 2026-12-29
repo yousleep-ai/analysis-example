@@ -1,6 +1,7 @@
 # The standard targets of a youSleep analysis project.
 #
 #   make verify                 build the image and run the conformance check
+#   make test                   build the image and run test_analysis.py in it
 #   make run RECORDING=x.edf    run the image by hand on a recording
 #   make record                 record the expected output for regression runs
 #   make check                  validate the configuration only
@@ -31,8 +32,8 @@ CHANNEL_FLAGS = $(if $(strip $(CHANNELS)),--channel '$(subst $(comma),' --channe
 # arm64 machine, keeps the recorded document comparable with the platform's
 # run: floating-point results differ between architectures.
 PLATFORM ?= linux/amd64
-VERIFY   ?= uvx --from yousleep-common==33.4.0 yousleep-verify
-MANIFEST ?= uvx --from yousleep-common==33.4.0 yousleep-manifest
+VERIFY   ?= uvx --from yousleep-common==56.1.1 yousleep-verify
+MANIFEST ?= uvx --from yousleep-common==56.1.1 yousleep-manifest
 PIN      := $(shell sed -n 's/^yousleep-common==\([^ ]*\).*/\1/p' requirements.txt)
 ifeq ($(shell $(VERIFY) --help >/dev/null 2>&1 && echo ok),)
   PYTHON := $(shell for p in python3 python; do "$$p" -c "import yousleep_common" >/dev/null 2>&1 && { echo "$$p"; break; }; done)
@@ -51,7 +52,7 @@ ifeq ($(shell $(VERIFY) --help >/dev/null 2>&1 && echo ok),)
   endif
 endif
 
-.PHONY: tools build manifest run verify record check clean
+.PHONY: tools build manifest run verify test record check clean
 
 tools:
 	@test -n "$(VERIFY)" || { \
@@ -78,6 +79,10 @@ run: build manifest  ## Run the image by hand; the events document lands in ./ou
 verify: tools build  ## The conformance check, against the recorded output when there is one
 	$(VERIFY) --image $(IMAGE) --config $(CONFIG) \
 		$(if $(wildcard $(EXPECTED)),--expected $(EXPECTED),) $(VERIFY_ARGS)
+
+test: build  ## The script's own tests, in the image
+	docker run --rm --network none -v "$(CURDIR)/test_analysis.py:/app/test_analysis.py:ro" \
+		--entrypoint python3 $(IMAGE) -W ignore -m unittest test_analysis
 
 record: tools build  ## Record this build's output as the expected document
 	$(VERIFY) --image $(IMAGE) --config $(CONFIG) --expected $(EXPECTED) --record

@@ -12,7 +12,8 @@ runs this project's image as the analysis *YASA sleep staging*.
 | `analysis.py` | Reads the manifest, loads the selected channels, runs YASA's classifier and writes the events document |
 | `yasa-staging.yaml` | The configuration: what the analysis is, who developed it, what it needs from a recording and what it produces |
 | `Dockerfile`, `requirements.in`, `requirements.txt` | The image, with every dependency pinned |
-| `Makefile` | `make verify`, `make record`, `make run RECORDING=night.edf`, `make check` |
+| `Makefile` | `make verify`, `make test`, `make record`, `make run RECORDING=night.edf`, `make check` |
+| `test_analysis.py` | Tests of what the conformance check does not cover: a recording gets the same stages in any unit of voltage, and is refused in any other |
 | `conformance/expected-events.json.gz` | The recorded output, compared on every `make verify` |
 
 ```bash

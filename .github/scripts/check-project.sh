@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds one project's image for linux/amd64, the platform's architecture, and
-# runs the conformance check against the project's recorded output. Both
-# workflows run it, so a published image has passed the same check as a pull
-# request.
+# Builds one project's image for linux/amd64, the platform's architecture, runs
+# the project's own tests in it when it has any, and runs the conformance check
+# against the project's recorded output. Both workflows run it, so a published
+# image has passed the same checks as a pull request.
 #
 # Usage: check-project.sh <project directory> <image reference>
 set -euo pipefail
@@ -24,4 +24,9 @@ fi
 docker build --platform linux/amd64 \
   --label "org.opencontainers.image.revision=${GITHUB_SHA:-unknown}" \
   --tag "$ref" "$project"
+if [ -f "$project/test_analysis.py" ]; then
+  docker run --rm --network none \
+    --volume "$PWD/$project/test_analysis.py:/app/test_analysis.py:ro" \
+    --entrypoint python3 "$ref" -W ignore -m unittest test_analysis
+fi
 yousleep-verify --image "$ref" --config "${configs[0]}" --expected "$expected"

@@ -152,7 +152,7 @@ save_event_blocks(manifest.outputs.events.path, events)               # the enco
 |---|---|
 | `load_manifest(path)` | Reads the manifest and validates it into a typed `AnalysisManifest` |
 | `read_edf_header(path)` | Reads a recording's header: the label, unit and sample rate of every signal, numbered as the manifest numbers them |
-| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file: MNE's `ch_names` and pyedflib's `getSignalLabels()` leave out an EDF+ file's annotation signals, which may stand anywhere, and MNE renames the channels of a repeated label. If they differ, the helper raises before any signal is read |
+| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type`, `unit` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file: MNE's `ch_names` and pyedflib's `getSignalLabels()` leave out an EDF+ file's annotation signals, which may stand anywhere, and MNE renames the channels of a repeated label. If they differ, the helper raises before any signal is read |
 | `channel_for_slot(selected, "EOG-L")` | Looks up a slot's channel by slot label, so that adding a slot to the configuration does not shift the ones after it |
 | `save_event_blocks(path, events)` | Encodes a list of `Event` as an events document and compresses it when the path ends in `.gz` |
 
@@ -166,6 +166,14 @@ plausible results for the wrong data without raising an error.
 `select_channels` checks that the label at each index is the one the manifest
 names and rejects the file before any signal is read. Every example uses it.
 An analysis that does not use the helper should perform the same check.
+
+**Amplitudes are scaled by the manifest's `unit`, never by assumption.** Recorders
+spell a unit in many ways, or leave it blank. The manifest gives the unit as the
+portal read it or a person corrected it, `NONE` when it is blank and `UNKNOWN` when
+it is not recognised. MNE takes a channel's values as volts unless its header says
+`uV`, `µV` or `mV`, so a microvolt channel spelt otherwise is read a million times too
+large, without a warning. An analysis that depends on amplitudes should scale by
+`unit` and refuse a channel whose unit it cannot use, as the YASA example does.
 
 ## Running an example locally
 
@@ -216,7 +224,7 @@ specifies them. The fields an author writes are:
 | `purpose` | What it does, which analysis types it belongs to, tags |
 | `provenance` | Who developed it, and for software published elsewhere, where, under what licence and on what basis it may be offered (`data_rights`). Shown to users; it has to be true |
 | `evidence` | What it cites, each marked as the developer's own or independent. Omit it if there is nothing to cite yet |
-| `docker` | The image and tag |
+| `docker` | The image and tag, and optionally what the image's exit codes mean (`exit_codes`), so that a user is told why a run was refused |
 | `resources` | Cores, and a base memory figure |
 | `licence` | The licence class it is offered under |
 | `inputs` | The recording it needs, by channel types or exact channels; events or metadata if it consumes them |
