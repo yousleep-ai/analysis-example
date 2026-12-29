@@ -14,7 +14,7 @@ permissions:
 
 env:
   # The yousleep-common release whose yousleep-verify runs the check.
-  TOOLS: "56.1.1"
+  TOOLS: "56.3.0"
 
 jobs:
   verify:

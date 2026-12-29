@@ -12,10 +12,12 @@ https://github.com/raphaelvallat/yasa (BSD-3-Clause).
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
+from typing import NoReturn
 
 import mne
+import numpy as np
 import yasa
-from yousleep_common.cli.manifest import read_edf_header
+from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.models.events import Event
 from yousleep_common.utils.analysis import select_channels
 from yousleep_common.utils.event_blocks import save_event_blocks
@@ -33,9 +35,34 @@ STAGES = {
 # The units YASA can stage on, as the manifest names them -> volts, MNE's unit.
 VOLTS = {"V": 1.0, "mV": 1e-3, "uV": 1e-6}
 
-# The exit code for a channel in any other unit. docker.exit_codes in the
-# configuration says what it means, and the platform shows its message.
+# The sampling rate YASA stages at.
+RATE = 100
+
+# The exit codes for a channel in any other unit, and for a recording that cannot
+# be read. docker.exit_codes in the configuration says what each means, and the
+# platform shows its message.
 NOT_A_VOLTAGE = 16
+NOT_READABLE = 18
+
+
+def refuse(code: int, reason: object) -> NoReturn:
+    print(reason, file=sys.stderr)
+    sys.exit(code)
+
+
+def read_raw(recording: EdfSignals, channels: list) -> mne.io.RawArray:
+    """The channels as YASA takes them: in volts, named by type, at most one of each.
+
+    Each is brought from its own sampling rate to YASA's 100 Hz, the way YASA does it.
+    """
+    signals = recording.read([channel.index for channel in channels])
+    data = []
+    for channel in channels:
+        volts = signals.pop(0) * VOLTS[channel.unit]
+        rate = recording.signals[channel.index].sample_rate
+        data.append(volts if rate == RATE else mne.filter.resample(volts, RATE, rate, npad="auto"))
+    info = mne.create_info([channel.type for channel in channels], RATE, "eeg")
+    return mne.io.RawArray(data, info, verbose="ERROR")
 
 
 def main() -> None:
@@ -43,35 +70,23 @@ def main() -> None:
     parser.add_argument("--manifest-file", required=True)
     manifest = load_manifest(parser.parse_args().manifest_file)
 
-    path = manifest.inputs.recording.path
-    labels = [signal.label for signal in read_edf_header(path).signals]
-    selected = select_channels(manifest, header_labels=labels)  # refuses the wrong file
-    # YASA stages on amplitudes, so a channel whose unit is unknown is refused.
-    for channel in selected:
-        if channel.unit not in VOLTS:
-            print(f"The unit of the {channel.type} channel at index {channel.index} is "
-                  f"{channel.unit}, not a voltage ({', '.join(VOLTS)}).", file=sys.stderr)
-            sys.exit(NOT_A_VOLTAGE)
-    # Open the selected channels alone: MNE gives every channel it opens the
-    # highest sample rate among them, a channel dropped later included.
-    wanted = {channel.source_name for channel in selected}
-    raw = mne.io.read_raw_edf(path, include=sorted(wanted), preload=False, verbose="ERROR")
-    opened = [index for index, label in enumerate(labels) if label in wanted]
-    # What MNE, pinned in requirements.txt, takes one unit of each channel to be, in volts.
-    read_as = raw._raw_extras[0]["units"]
-    corrections = [VOLTS[channel.unit] / read_as[opened.index(channel.index)]
-                   for channel in selected]
-    raw.pick([opened.index(channel.index) for channel in selected])
-    header = {}
-    for channel, name in zip(selected, raw.ch_names):  # at most one EEG, one EOG and one EMG
-        header.setdefault(channel.type, name)
-    raw.load_data()
-    # MNE knows a voltage by three spellings, uV, µV and mV, and reads any other
-    # as volts, a million times too large for UV or a blank. The manifest's unit
-    # is the one the platform read, or a person corrected, so it decides.
-    for position, correction in enumerate(corrections):
-        if correction != 1:
-            raw.apply_function(lambda signal: signal * correction, picks=[position])
+    with open(manifest.inputs.recording.path, "rb") as file:
+        try:
+            recording = EdfSignals(file)
+        except ValueError as error:
+            refuse(NOT_READABLE, error)
+        labels = [signal.label for signal in recording.signals]
+        selected = select_channels(manifest, header_labels=labels)  # refuses the wrong file
+        # YASA stages on amplitudes, so a channel whose unit is unknown is refused. The
+        # manifest's unit decides: the platform read it, or a person corrected it.
+        for channel in selected:
+            if channel.unit not in VOLTS:
+                refuse(NOT_A_VOLTAGE, f"The unit of the {channel.type} channel at index "
+                       f"{channel.index} is {channel.unit}, not a voltage ({', '.join(VOLTS)}).")
+        try:
+            raw = read_raw(recording, selected)
+        except ValueError as error:
+            refuse(NOT_READABLE, error)
 
     # YASA's classifiers with demographics need an age and a binary sex; any
     # other case (a value missing, "other", "unknown", an age YASA refuses)
@@ -81,8 +96,9 @@ def main() -> None:
     if subject and subject.age and 0 < subject.age < 120 and subject.sex in ("male", "female"):
         metadata = {"age": subject.age, "male": subject.sex == "male"}
 
-    staging = yasa.SleepStaging(raw, eeg_name=header["EEG"], eog_name=header.get("EOG"),
-                                emg_name=header.get("EMG"), metadata=metadata)
+    staging = yasa.SleepStaging(raw, eeg_name="EEG", metadata=metadata,
+                                eog_name="EOG" if "EOG" in raw.ch_names else None,
+                                emg_name="EMG" if "EMG" in raw.ch_names else None)
     # YASA chooses the classifier that matches the channels and demographics it
     # was given; the version pinned in requirements.txt fixes which ones it ships.
     hypnogram = staging.predict()  # stages per epoch, with .proba

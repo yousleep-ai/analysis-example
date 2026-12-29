@@ -13,7 +13,7 @@ runs this project's image as the analysis *YASA sleep staging*.
 | `yasa-staging.yaml` | The configuration: what the analysis is, who developed it, what it needs from a recording and what it produces |
 | `Dockerfile`, `requirements.in`, `requirements.txt` | The image, with every dependency pinned |
 | `Makefile` | `make verify`, `make test`, `make record`, `make run RECORDING=night.edf`, `make check` |
-| `test_analysis.py` | Tests of what the conformance check does not cover: a recording gets the same stages in any unit of voltage, and is refused in any other |
+| `test_analysis.py` | Tests of what the conformance check does not cover: a recording gets the same stages in any unit of voltage, is resampled as YASA does it, and is refused in any other unit or when it cannot be read |
 | `conformance/expected-events.json.gz` | The recorded output, compared on every `make verify` |
 
 ```bash
