@@ -32,8 +32,8 @@ CHANNEL_FLAGS = $(if $(strip $(CHANNELS)),--channel '$(subst $(comma),' --channe
 # arm64 machine, keeps the recorded document comparable with the platform's
 # run: floating-point results differ between architectures.
 PLATFORM ?= linux/amd64
-VERIFY   ?= uvx --from yousleep-common==56.1.1 yousleep-verify
-MANIFEST ?= uvx --from yousleep-common==56.1.1 yousleep-manifest
+VERIFY   ?= uvx --from yousleep-common==56.3.0 yousleep-verify
+MANIFEST ?= uvx --from yousleep-common==56.3.0 yousleep-manifest
 PIN      := $(shell sed -n 's/^yousleep-common==\([^ ]*\).*/\1/p' requirements.txt)
 ifeq ($(shell $(VERIFY) --help >/dev/null 2>&1 && echo ok),)
   PYTHON := $(shell for p in python3 python; do "$$p" -c "import yousleep_common" >/dev/null 2>&1 && { echo "$$p"; break; }; done)

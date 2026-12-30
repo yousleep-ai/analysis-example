@@ -41,7 +41,7 @@ licence:
 
 docker:
   image: "ghcr.io/yousleep-ai/yousleep/analysis-yasa"
-  tag: "1.0.4"
+  tag: "1.1.0"
   # The digest is pinned at registration.
   # What the image's own exit codes mean, and what the user is told. Any other
   # code reads as an unclassified failure.
@@ -49,6 +49,8 @@ docker:
     16:
       failure_code: "analysis_input_rejected"
       message: "The unit of a selected channel is missing or is not a voltage (uV, mV or V), and YASA stages on amplitudes. Set the channel's unit, or select another channel."
+    18:
+      failure_code: "analysis_input_unreadable"   # the platform's own message for it is shown
 
 resources:
   cpu_cores: 1

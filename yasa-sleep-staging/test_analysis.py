@@ -1,9 +1,10 @@
-"""Checks what the conformance check cannot: how the script reads a channel's unit.
+"""Checks what the conformance check cannot: how the script reads a recording.
 
     make test        # builds the image and runs this file in it
 
 YASA stages on amplitudes, so a night must get the same stages however its file
-spells the unit, and a night whose amplitudes are not known must be refused.
+spells the unit, and a night whose amplitudes are not known, or that cannot be
+read whole, must be refused.
 """
 
 import json
@@ -11,9 +12,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
+import mne
 import numpy as np
+import yasa
 from yousleep_common.utils.event_blocks import blocks_to_events, load_events_output
 
 import analysis
@@ -26,16 +30,18 @@ RANGE_UV, DIGITAL = 500, 32767
 MICRO, MILLI, VOLT = (b"uV", 1), (b"mV", 1e-3), (b"V", 1e-6)
 
 
-def night() -> np.ndarray:
+def night(eog_rate: int) -> list[np.ndarray]:
     """An EEG and an EOG channel of noise, with slow waves in the second half."""
-    random = np.random.default_rng(1)
-    time = np.arange(RATE * RECORDS * SECONDS) / RATE
-    slow = 60 * np.sin(2 * np.pi * time) * (time > 300)
-    signals = random.normal(0, 12, (2, time.size)) + [slow, slow / 4]
-    return np.round(signals / RANGE_UV * DIGITAL).astype("<i2")
+    signals = []
+    for seed, rate, share in [(1, RATE, 1), (2, eog_rate, 0.25)]:
+        time = np.arange(rate * RECORDS * SECONDS) / rate
+        slow = 60 * np.sin(2 * np.pi * time) * (time > 300)
+        noise = np.random.default_rng(seed).normal(0, 12, time.size)
+        signals.append(np.round((noise + share * slow) / RANGE_UV * DIGITAL).astype("<i2"))
+    return signals
 
 
-def write_edf(path: Path, written: list[tuple[bytes, float]]) -> None:
+def write_edf(path: Path, written: list[tuple[bytes, float]], eog_rate: int = RATE) -> None:
     """Write the night as EDF, each channel in the unit ``written`` gives it."""
     limits = [f"{RANGE_UV * value:g}".encode() for _, value in written]
     fixed = [(8, b"0"), (80, b""), (80, b""), (8, b"01.01.26"), (8, b"22.00.00"), (8, b"768"),
@@ -44,23 +50,25 @@ def write_edf(path: Path, written: list[tuple[bytes, float]]) -> None:
                (8, [unit for unit, _ in written]),
                (8, [b"-" + limit for limit in limits]), (8, limits),
                (8, [b"%d" % -DIGITAL] * 2), (8, [b"%d" % DIGITAL] * 2),
-               (80, [b""] * 2), (8, [b"%d" % (RATE * SECONDS)] * 2), (32, [b""] * 2)]
+               (80, [b""] * 2), (8, [b"%d" % (rate * SECONDS) for rate in (RATE, eog_rate)]),
+               (32, [b""] * 2)]
     header = b"".join(value.ljust(width) for width, value in fixed)
     header += b"".join(value.ljust(width) for width, values in signals for value in values)
-    records = night().reshape(2, RECORDS, RATE * SECONDS).transpose(1, 0, 2)
+    records = np.hstack([signal.reshape(RECORDS, -1) for signal in night(eog_rate)])
     path.write_bytes(header + records.tobytes())
 
 
-def run(written, units, order=(0, 1)):
+def run(written, units, order=(0, 1), eog_rate=RATE, damage=lambda content: content):
     """Run the script on the night and return its exit code, stages and probabilities.
 
     ``units`` are the manifest's, and ``order`` that of its channels.
     """
     with tempfile.TemporaryDirectory() as directory:
         recording, output = Path(directory, "night.edf"), Path(directory, "events.json.gz")
-        write_edf(recording, written)
+        write_edf(recording, written, eog_rate)
+        recording.write_bytes(damage(recording.read_bytes()))
         channels = [{"index": i, "source_name": NAMES[i], "name": NAMES[i], "type": NAMES[i][:3],
-                     "unit": units[i], "sample_rate": RATE} for i in order]
+                     "unit": units[i], "sample_rate": (RATE, eog_rate)[i]} for i in order]
         manifest = Path(directory, "manifest.json")
         manifest.write_text(json.dumps({
             "manifest_version": 1,
@@ -79,15 +87,12 @@ def run(written, units, order=(0, 1)):
         return [event.label for event in events], [event.probability for event in events]
 
 
-class Units(unittest.TestCase):
+class Recordings(unittest.TestCase):
     def test_a_night_gets_the_same_stages_in_any_unit(self):
         labels, probabilities = run([MICRO, MICRO], ["uV", "uV"])
         for written, units, order in [
-            ([(b"UV", 1)] * 2, ["uV"] * 2, (0, 1)),
-            ([(b"microV", 1)] * 2, ["uV"] * 2, (0, 1)),
             ([(b"\xb5V", 1)] * 2, ["uV"] * 2, (0, 1)),
             ([MILLI] * 2, ["mV"] * 2, (0, 1)),
-            ([(b"MV", 1e-3)] * 2, ["mV"] * 2, (0, 1)),
             ([VOLT] * 2, ["V"] * 2, (0, 1)),
             # Blank or wrong in the file, and corrected by a person.
             ([(b"", 1)] * 2, ["uV"] * 2, (0, 1)),
@@ -106,6 +111,34 @@ class Units(unittest.TestCase):
                               (MICRO, None)]:
             with self.subTest(unit=unit):
                 self.assertEqual(run([MICRO, written], ["uV", unit]), (16, False))
+
+    def test_a_channel_is_resampled_as_yasa_does_it(self):
+        channels = [SimpleNamespace(index=i, type=name[:3], unit="uV")
+                    for i, name in enumerate(NAMES)]
+        for rate in (81, 128, 199.8, 250, 256, 500, 512, 1000):
+            signals = np.random.default_rng(1).normal(0, 30, (2, round(rate * 600)))
+            recording = SimpleNamespace(signals=[SimpleNamespace(sample_rate=rate)] * 2,
+                                        read=lambda indices: [signals[i] for i in indices])
+            info = mne.create_info(["EEG", "EOG"], rate, "eeg")
+            native = mne.io.RawArray(signals * 1e-6, info, verbose="ERROR")
+            with self.subTest(rate=rate):
+                ours, yasas = (yasa.SleepStaging(raw, eeg_name="EEG", eog_name="EOG").data
+                               for raw in (analysis.read_raw(recording, channels), native))
+                np.testing.assert_array_equal(ours, yasas)
+
+    def test_channels_may_differ_in_sampling_rate(self):
+        for rate in (128, 256, 512):
+            with self.subTest(rate=rate):
+                labels, _ = run([MICRO, MICRO], ["uV", "uV"], eog_rate=rate)
+                self.assertEqual(len(labels), 5 * RECORDS)  # five stages for each epoch
+
+    def test_a_recording_that_cannot_be_read_is_refused(self):
+        for what, damage in {
+            "cut short": lambda content: content[:-2],
+            "not a recording": lambda content: b"PK\x03\x04" + content[4:],
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(run([MICRO] * 2, ["uV"] * 2, damage=damage), (18, False))
 
 
 if __name__ == "__main__":

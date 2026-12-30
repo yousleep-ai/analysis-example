@@ -4,5 +4,5 @@
 # image is reproducible rather than current: a range that resolves differently
 # next month gives you an image you cannot rebuild. Bump these deliberately,
 # rebuild, and re-pin the digest in the analysis configuration.
-mne==1.13.2
-yousleep-common==28.3.1
+yousleep-common[edf-signals]==56.3.0
+numpy==2.5.5

@@ -131,28 +131,25 @@ the platform's models and the functions that cover the steps every Python
 analysis would otherwise implement itself:
 
 ```python
-import mne
-from yousleep_common.cli.manifest import read_edf_header
+from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.utils.manifest import load_manifest
 from yousleep_common.utils.analysis import select_channels
 from yousleep_common.utils.event_blocks import save_event_blocks
 
 manifest = load_manifest(manifest_file)                               # validated, typed
-path = manifest.inputs.recording.path
-labels = [signal.label for signal in read_edf_header(path).signals]   # every signal, in order
-selected = select_channels(manifest, header_labels=labels)            # refuses the wrong file
-wanted = {channel.source_name for channel in selected}
-raw = mne.io.read_raw_edf(path, include=sorted(wanted))               # the selected labels only
-opened = [i for i, label in enumerate(labels) if label in wanted]
-raw.pick([opened.index(channel.index) for channel in selected])       # select by index
+with open(manifest.inputs.recording.path, "rb") as file:
+    recording = EdfSignals(file)
+    labels = [signal.label for signal in recording.signals]           # every signal, in order
+    selected = select_channels(manifest, header_labels=labels)        # refuses the wrong file
+    signals = recording.read([channel.index for channel in selected]) # one array each
 save_event_blocks(manifest.outputs.events.path, events)               # the encoding the portal reads
 ```
 
 | Helper | What it does |
 |---|---|
 | `load_manifest(path)` | Reads the manifest and validates it into a typed `AnalysisManifest` |
-| `read_edf_header(path)` | Reads a recording's header: the label, unit and sample rate of every signal, numbered as the manifest numbers them |
-| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type`, `unit` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file: MNE's `ch_names` and pyedflib's `getSignalLabels()` leave out an EDF+ file's annotation signals, which may stand anywhere, and MNE renames the channels of a repeated label. If they differ, the helper raises before any signal is read |
+| `EdfSignals(file)` | Reads a recording: `signals` lists every signal's label, unit and sample rate, numbered as the manifest numbers them, and `read(indices)` returns the values of the signals asked for, each at its own sampling rate. It needs numpy: install `yousleep-common[edf-signals]` |
+| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type`, `unit` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file, annotation signals included, as `EdfSignals` lists them. If they differ, the helper raises before any signal is read |
 | `channel_for_slot(selected, "EOG-L")` | Looks up a slot's channel by slot label, so that adding a slot to the configuration does not shift the ones after it |
 | `save_event_blocks(path, events)` | Encodes a list of `Event` as an events document and compresses it when the path ends in `.gz` |
 
@@ -170,10 +167,15 @@ An analysis that does not use the helper should perform the same check.
 **Amplitudes are scaled by the manifest's `unit`, never by assumption.** Recorders
 spell a unit in many ways, or leave it blank. The manifest gives the unit as the
 portal read it or a person corrected it, `NONE` when it is blank and `UNKNOWN` when
-it is not recognised. MNE takes a channel's values as volts unless its header says
-`uV`, `µV` or `mV`, so a microvolt channel spelt otherwise is read a million times too
-large, without a warning. An analysis that depends on amplitudes should scale by
-`unit` and refuse a channel whose unit it cannot use, as the YASA example does.
+it is not recognised. An analysis that depends on amplitudes should scale by `unit`
+and refuse a channel whose unit it cannot use, as the YASA example does.
+
+**Another reader works too, with care.** MNE and pyedflib leave an EDF+ file's
+annotation signals out of their numbering, and these may stand anywhere, so the
+manifest's index is not theirs. MNE also gives every channel it opens the highest
+sampling rate among them, renames the channels of a repeated label, and takes values as
+volts unless the header says `uV`, `µV` or `mV`: a microvolt channel spelt otherwise is
+read a million times too large, without a warning.
 
 ## Running an example locally
 
@@ -201,7 +203,7 @@ network access.
 
 To run the script without Docker, the manifest's paths have to be the host's:
 add `--recording-path night.edf --output-path events.json.gz` when writing
-it, install `"mne>=1.9,<2"` beside the package, and run
+it, install `"yousleep-common[edf-signals]"`, and run
 `python example-sleep-staging-analysis/example-sleep-staging-analysis.py --manifest-file manifest.json`.
 
 The downstream example additionally needs `--events-path`, pointing at an

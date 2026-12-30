@@ -88,6 +88,7 @@ numpy==2.5.3
     #   scipy
     #   seaborn
     #   yasa
+    #   yousleep-common
 packaging==26.3
     # via
     #   lazy-loader
@@ -152,5 +153,5 @@ urllib3==2.8.0
     # via requests
 yasa==0.7.0
     # via -r requirements.in
-yousleep-common==56.1.1
+yousleep-common==56.3.0
     # via -r requirements.in

@@ -14,8 +14,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 # Import third-party packages
-import mne
-from yousleep_common.cli.manifest import read_edf_header
+from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.models.events import Event
 from yousleep_common.utils.event_blocks import (
     blocks_to_events,
@@ -83,20 +82,15 @@ def main():
     recording = manifest.inputs.recording
     logger.info("Reading EDF file %s...", recording.path)
     # By index, label-checked — see the staging example for why.
-    labels = [signal.label for signal in read_edf_header(recording.path).signals]
-    selected = select_channels(manifest, labels)
-    wanted = {channel.source_name for channel in selected}
-    edf_file = mne.io.read_raw_edf(
-        recording.path, include=sorted(wanted), preload=False, verbose="ERROR"
-    )
-    opened = [index for index, label in enumerate(labels) if label in wanted]
-    edf_file.pick([opened.index(channel.index) for channel in selected])
+    with open(recording.path, "rb") as file:
+        edf_file = EdfSignals(file)
+        labels = [signal.label for signal in edf_file.signals]
+        selected = select_channels(manifest, labels)
+        signals = edf_file.read([channel.index for channel in selected])
 
-    sampling_rate = edf_file.info["sfreq"]
     channel_names = [channel.name for channel in selected]
-
-    n_samples = edf_file.n_times
-    length_ms = int(n_samples / sampling_rate * 1000)
+    sampling_rate = edf_file.signals[selected[0].index].sample_rate
+    length_ms = int(signals[0].size / sampling_rate * 1000)
 
     # Load the upstream events. `load_events_output` reads the block document
     # and the flat event lists alike, and returns one canonical document.
