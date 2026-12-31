@@ -1,9 +1,9 @@
 """YASA sleep staging on the youSleep platform.
 
-Reads the manifest the platform writes, loads only the channels it selected,
-runs YASA's pre-trained LightGBM staging classifier and writes one event per
-30-second epoch: the predicted stage with its probability, or every stage's
-probability when the store-all-probabilities parameter is set.
+Reads the manifest the platform writes, takes the channels it chose, runs YASA's
+pre-trained LightGBM staging classifier and writes one event per 30-second
+epoch: the predicted stage with its probability, or every stage's probability
+when the store-all-probabilities parameter is set.
 
 YASA: Vallat R. and Walker M.P. (2021), eLife 10:e70092,
 https://github.com/raphaelvallat/yasa (BSD-3-Clause).
@@ -12,14 +12,15 @@ https://github.com/raphaelvallat/yasa (BSD-3-Clause).
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
-from typing import NoReturn
 
 import mne
-import numpy as np
 import yasa
-from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.models.events import Event
-from yousleep_common.utils.analysis import select_channels
+from yousleep_common.utils.analysis import (
+    RecordingChannel,
+    UnreadableRecordingError,
+    read_channels,
+)
 from yousleep_common.utils.event_blocks import save_event_blocks
 from yousleep_common.utils.manifest import load_manifest
 
@@ -32,35 +33,27 @@ STAGES = {
     "REM": "Sleep stage R",
 }
 
-# The units YASA can stage on, as the manifest names them -> volts, MNE's unit.
-VOLTS = {"V": 1.0, "mV": 1e-3, "uV": 1e-6}
-
 # The sampling rate YASA stages at.
 RATE = 100
 
-# The exit codes for a channel in any other unit, and for a recording that cannot
-# be read. docker.exit_codes in the configuration says what each means, and the
-# platform shows its message.
-NOT_A_VOLTAGE = 16
-NOT_READABLE = 18
+# The exit code for a recording that cannot be read. docker.exit_codes in the
+# configuration says what it means, and the platform tells the user.
+UNREADABLE = 18
 
 
-def refuse(code: int, reason: object) -> NoReturn:
-    print(reason, file=sys.stderr)
-    sys.exit(code)
+def as_raw(channels: list[RecordingChannel]) -> mne.io.RawArray:
+    """The channels as YASA takes them: an MNE object in volts, each named by its type.
 
-
-def read_raw(recording: EdfSignals, channels: list) -> mne.io.RawArray:
-    """The channels as YASA takes them: in volts, named by type, at most one of each.
-
-    Each is brought from its own sampling rate to YASA's 100 Hz, the way YASA does it.
+    YASA brings a recording to 100 Hz itself, but an MNE object has one sampling rate,
+    and the channels of a recording may have several. So each is resampled here, the way
+    YASA does it.
     """
-    signals = recording.read([channel.index for channel in channels])
     data = []
     for channel in channels:
-        volts = signals.pop(0) * VOLTS[channel.unit]
-        rate = recording.signals[channel.index].sample_rate
-        data.append(volts if rate == RATE else mne.filter.resample(volts, RATE, rate, npad="auto"))
+        volts = channel.values("V")
+        if channel.sample_rate != RATE:
+            volts = mne.filter.resample(volts, RATE, channel.sample_rate, npad="auto")
+        data.append(volts)
     info = mne.create_info([channel.type for channel in channels], RATE, "eeg")
     return mne.io.RawArray(data, info, verbose="ERROR")
 
@@ -70,23 +63,19 @@ def main() -> None:
     parser.add_argument("--manifest-file", required=True)
     manifest = load_manifest(parser.parse_args().manifest_file)
 
-    with open(manifest.inputs.recording.path, "rb") as file:
-        try:
-            recording = EdfSignals(file)
-        except ValueError as error:
-            refuse(NOT_READABLE, error)
-        labels = [signal.label for signal in recording.signals]
-        selected = select_channels(manifest, header_labels=labels)  # refuses the wrong file
-        # YASA stages on amplitudes, so a channel whose unit is unknown is refused. The
-        # manifest's unit decides: the platform read it, or a person corrected it.
-        for channel in selected:
-            if channel.unit not in VOLTS:
-                refuse(NOT_A_VOLTAGE, f"The unit of the {channel.type} channel at index "
-                       f"{channel.index} is {channel.unit}, not a voltage ({', '.join(VOLTS)}).")
-        try:
-            raw = read_raw(recording, selected)
-        except ValueError as error:
-            refuse(NOT_READABLE, error)
+    try:
+        channels = read_channels(manifest)  # the ones the platform chose for this run
+    except UnreadableRecordingError as error:
+        print(error, file=sys.stderr)
+        sys.exit(UNREADABLE)
+
+    # As the configuration asks for them: one EEG, and an EOG and an EMG if the
+    # recording has them. YASA computes other features from each, and picks the
+    # classifier that was trained on the types it is given.
+    eeg = channels.one("EEG")
+    eog = channels.one_or_none("EOG")
+    emg = channels.one_or_none("EMG")
+    raw = as_raw([channel for channel in (eeg, eog, emg) if channel])
 
     # YASA's classifiers with demographics need an age and a binary sex; any
     # other case (a value missing, "other", "unknown", an age YASA refuses)
@@ -96,17 +85,16 @@ def main() -> None:
     if subject and subject.age and 0 < subject.age < 120 and subject.sex in ("male", "female"):
         metadata = {"age": subject.age, "male": subject.sex == "male"}
 
-    staging = yasa.SleepStaging(raw, eeg_name="EEG", metadata=metadata,
-                                eog_name="EOG" if "EOG" in raw.ch_names else None,
-                                emg_name="EMG" if "EMG" in raw.ch_names else None)
-    # YASA chooses the classifier that matches the channels and demographics it
-    # was given; the version pinned in requirements.txt fixes which ones it ships.
+    # Each channel goes in under the name as_raw gave it, its type.
+    staging = yasa.SleepStaging(raw, eeg_name="EEG",
+                                eog_name="EOG" if eog else None,
+                                emg_name="EMG" if emg else None, metadata=metadata)
     hypnogram = staging.predict()  # stages per epoch, with .proba
 
     # One event per epoch for the predicted stage, or one per stage when the
     # user asks for every stage's probability.
     store_all = bool(manifest.parameters.get("store-all-probabilities", False))
-    channels = [channel.name for channel in selected]
+    names = [channel.name for channel in channels]  # what the user calls them
     events = []
     for i, stage in enumerate(hypnogram.hypno):
         probabilities = hypnogram.proba.iloc[i]
@@ -114,7 +102,7 @@ def main() -> None:
             events.append(
                 Event(start_time_ms=i * 30_000, end_time_ms=(i + 1) * 30_000,
                       label=STAGES[label], probability=float(probabilities[label]),
-                      channels=channels)
+                      channels=names)
             )
 
     output = Path(manifest.outputs.events.path)

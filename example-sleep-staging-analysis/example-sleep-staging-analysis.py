@@ -6,31 +6,35 @@ and nothing else. The manifest (``yousleep_common.models.AnalysisManifest``)
 names the recording and the output path as the container sees them, the
 channels selected for the run, the custom parameters typed as the analysis
 configuration declared them, and the resources the run has. This example reads
-it, selects the channels it names, and writes one "Sleep stage ?" event per
+it, takes the channels it names, and writes one "Sleep stage ?" event per
 staging window in the block document the portal accepts.
 
 It does no analysis: every epoch is scored "Sleep stage ?". What it
-demonstrates is the interface -- read the manifest, select channels by index,
-write the events document where the manifest says. Replace the scoring loop
+demonstrates is the interface -- read the manifest, read the channels, write
+the events document where the manifest says. Replace the scoring loop
 with your own and the rest stands.
 """
 
 # Import inbuilt packages
 import logging
 import math
+import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
 # Import third-party packages
-from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.models.events import Event
 from yousleep_common.utils.event_blocks import save_event_blocks
-from yousleep_common.utils.analysis import select_channels
+from yousleep_common.utils.analysis import UnreadableRecordingError, read_channels
 from yousleep_common.utils.manifest import load_manifest
 
 # Define module logger
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# The exit code for a recording that cannot be read. The configuration says what
+# it means (docker.exit_codes), so that the user is told.
+UNREADABLE = 18
 
 
 def parse_args():
@@ -72,7 +76,7 @@ def main():
     """
     The main analysis function which does roughly the following:
     1. Read the manifest.
-    2. Load the EDF file it names.
+    2. Read the channels the portal chose from the EDF file it names.
     3. Write 'Sleep stage ?' events of length equal to the staging window length
        to the output path it names.
     """
@@ -92,26 +96,29 @@ def main():
     recording = manifest.inputs.recording
     logger.info("Reading EDF file %s...", recording.path)
 
-    # Channels are selected by index, never by label: a file may repeat a
-    # label and a user may rename a channel. `select_channels` checks that the
-    # label at each index is the one the manifest names, and refuses the file
-    # if not — before any signal is read.
-    with open(recording.path, "rb") as file:
-        edf_file = EdfSignals(file)
-        labels = [signal.label for signal in edf_file.signals]
-        selected = select_channels(manifest, labels)
+    # The channels the portal chose for this run. `read_channels` checks that the
+    # file is the one the manifest describes and that it can be read.
+    try:
+        channels = read_channels(manifest)
+    except UnreadableRecordingError as error:
+        logger.error("Cannot read the recording: %s", error)
+        sys.exit(UNREADABLE)
 
-        # One array per selected channel, in the manifest's order. Each holds
-        # the channel's values in the unit the file gives them, at the channel's
-        # own sampling rate.
-        signals = edf_file.read([channel.index for channel in selected])
+    # Channels are taken as the configuration asks for them: here one to eight of
+    # type EEG. For exactly one, use `channels.one("EEG")`.
+    eeg = channels.of_type("EEG")
+
+    # What an analysis works on: one array per channel, at the channel's own
+    # `sample_rate`, in microvolts whichever unit the file uses.
+    signals = [channel.values("uV") for channel in eeg]
+    for channel, signal in zip(eeg, signals):
+        logger.info("%s: %d samples at %g Hz", channel.name, signal.size, channel.sample_rate)
 
     # Output is attributed with the names the user knows, not the header labels.
-    channel_names = [channel.name for channel in selected]
+    channel_names = [channel.name for channel in eeg]
 
     # Compute how many staging windows the recording holds
-    sampling_rate = edf_file.signals[selected[0].index].sample_rate
-    length_ms = int(signals[0].size / sampling_rate * 1000)
+    length_ms = recording.duration_ms
     n_windows = math.ceil(length_ms / window_ms)
     logger.info("Number of staging windows: %d", n_windows)
     logger.info("Length of recording: %d ms", length_ms)

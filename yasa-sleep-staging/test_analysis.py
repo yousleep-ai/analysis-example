@@ -59,7 +59,9 @@ def write_edf(path: Path, written: list[tuple[bytes, float]], eog_rate: int = RA
 
 
 def run(written, units, order=(0, 1), eog_rate=RATE, damage=lambda content: content):
-    """Run the script on the night and return its exit code, stages and probabilities.
+    """Run the script on the night and return its stages and their probabilities.
+
+    When it ends with an exit code, return that and whether it wrote any output.
 
     ``units`` are the manifest's, and ``order`` that of its channels.
     """
@@ -106,24 +108,24 @@ class Recordings(unittest.TestCase):
                 self.assertEqual(got_labels, labels)
                 np.testing.assert_allclose(got_probabilities, probabilities, atol=1e-3)
 
-    def test_a_channel_that_is_not_a_voltage_is_refused(self):
+    def test_a_channel_that_is_not_a_voltage_is_never_staged(self):
+        # The configuration asks for a voltage, so the platform passes no such channel.
         for written, unit in [((b"", 1), "NONE"), ((b"xyz", 1), "UNKNOWN"), ((b"%", 1), "%"),
                               (MICRO, None)]:
             with self.subTest(unit=unit):
-                self.assertEqual(run([MICRO, written], ["uV", unit]), (16, False))
+                with self.assertRaisesRegex(ValueError, "needs a unit of voltage"):
+                    run([MICRO, written], ["uV", unit])
 
     def test_a_channel_is_resampled_as_yasa_does_it(self):
-        channels = [SimpleNamespace(index=i, type=name[:3], unit="uV")
-                    for i, name in enumerate(NAMES)]
         for rate in (81, 128, 199.8, 250, 256, 500, 512, 1000):
-            signals = np.random.default_rng(1).normal(0, 30, (2, round(rate * 600)))
-            recording = SimpleNamespace(signals=[SimpleNamespace(sample_rate=rate)] * 2,
-                                        read=lambda indices: [signals[i] for i in indices])
+            volts = np.random.default_rng(1).normal(0, 30e-6, (2, round(rate * 600)))
+            channels = [SimpleNamespace(type=kind, sample_rate=rate, values=lambda _, v=v: v)
+                        for kind, v in zip(("EEG", "EOG"), volts)]
             info = mne.create_info(["EEG", "EOG"], rate, "eeg")
-            native = mne.io.RawArray(signals * 1e-6, info, verbose="ERROR")
+            native = mne.io.RawArray(volts, info, verbose="ERROR")
             with self.subTest(rate=rate):
                 ours, yasas = (yasa.SleepStaging(raw, eeg_name="EEG", eog_name="EOG").data
-                               for raw in (analysis.read_raw(recording, channels), native))
+                               for raw in (analysis.as_raw(channels), native))
                 np.testing.assert_array_equal(ours, yasas)
 
     def test_channels_may_differ_in_sampling_rate(self):
