@@ -41,14 +41,11 @@ licence:
 
 docker:
   image: "ghcr.io/yousleep-ai/yousleep/analysis-yasa"
-  tag: "1.1.0"
+  tag: "1.2.0"
   # The digest is pinned at registration.
-  # What the image's own exit codes mean, and what the user is told. Any other
-  # code reads as an unclassified failure.
+  # Optional: what the image's own exit codes mean, so that a user is told why a
+  # run failed. The script ends with 18 when the recording cannot be read.
   exit_codes:
-    16:
-      failure_code: "analysis_input_rejected"
-      message: "The unit of a selected channel is missing or is not a voltage (uV, mV or V), and YASA stages on amplitudes. Set the channel's unit, or select another channel."
     18:
       failure_code: "analysis_input_unreadable"   # the platform's own message for it is shown
 
@@ -63,8 +60,9 @@ inputs:
     # the type. Or by exact channel names, when the method needs particular
     # ones (use `channels` instead of `channel_types`):
     #   channels:
-    #     - name: "EEG Fpz-Cz"
-    #       requirements: {sampling_rate: {range: [100, "+inf"]}, quality: []}
+    #     - name: "Fpz-Cz"        # channels.slot("Fpz-Cz") in the script
+    #       type: "EEG"
+    #       requirements: {quantity: "voltage", sampling_rate: {range: [100, "+inf"]}}
     # A derivation the file does not carry is prepared before upload; the
     # platform never asks an analysis to derive a channel.
     channel_types:
@@ -72,6 +70,7 @@ inputs:
         number:
           range: [1, 1]
         requirements:
+          quantity: "voltage"   # it stages on amplitudes; any of V, mV and uV
           sampling_rate:
             range: [81, "+inf"]   # YASA requires more than 80 Hz
           quality: []   # signal-quality requirements the platform checks; none here
@@ -79,6 +78,7 @@ inputs:
         number:
           range: [0, 1]
         requirements:
+          quantity: "voltage"   # it stages on amplitudes; any of V, mV and uV
           sampling_rate:
             range: [81, "+inf"]   # YASA requires more than 80 Hz
           quality: []   # signal-quality requirements the platform checks; none here
@@ -86,6 +86,7 @@ inputs:
         number:
           range: [0, 1]
         requirements:
+          quantity: "voltage"   # it stages on amplitudes; any of V, mV and uV
           sampling_rate:
             range: [81, "+inf"]   # YASA requires more than 80 Hz
           quality: []   # signal-quality requirements the platform checks; none here

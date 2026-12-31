@@ -39,7 +39,13 @@ evidence:
 # identifies the build you mean.
 docker:
   image: "ghcr.io/yousleep-ai/yousleep/example-sleep-staging-analysis"
-  tag: "1.2.0"
+  tag: "1.3.0"
+  # Optional: what the image's exit codes mean, so that a user is told why a run
+  # failed. The script ends with 18 when the recording cannot be read. The portal
+  # itself checks what `inputs` asks for, before the run.
+  exit_codes:
+    18:
+      failure_code: "analysis_input_unreadable"
 
 # What one run needs. Cores and a base memory figure are what an author knows;
 # the terms that scale with recording length are set at registration, from
@@ -63,6 +69,7 @@ inputs:
         number:
           range: [1, 8]
         requirements:
+          quantity: "voltage"        # the script reads microvolts: V, mV or uV will do
           sampling_rate:
             range: [100, "+inf"]     # at least 100 Hz
           quality: []

@@ -25,7 +25,11 @@ evidence:
 
 docker:
   image: "ghcr.io/yousleep-ai/yousleep/example-downstream-analysis"
-  tag: "1.2.0"
+  tag: "1.3.0"
+  # What the image's exit codes mean, so that a user is told why a run failed.
+  exit_codes:
+    18:
+      failure_code: "analysis_input_unreadable"
 
 resources:
   cpu_cores: 1

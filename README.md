@@ -131,44 +131,45 @@ the platform's models and the functions that cover the steps every Python
 analysis would otherwise implement itself:
 
 ```python
-from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.utils.manifest import load_manifest
-from yousleep_common.utils.analysis import select_channels
+from yousleep_common.utils.analysis import read_channels
 from yousleep_common.utils.event_blocks import save_event_blocks
 
-manifest = load_manifest(manifest_file)                               # validated, typed
-with open(manifest.inputs.recording.path, "rb") as file:
-    recording = EdfSignals(file)
-    labels = [signal.label for signal in recording.signals]           # every signal, in order
-    selected = select_channels(manifest, header_labels=labels)        # refuses the wrong file
-    signals = recording.read([channel.index for channel in selected]) # one array each
-save_event_blocks(manifest.outputs.events.path, events)               # the encoding the portal reads
+manifest = load_manifest(manifest_file)     # validated, typed
+channels = read_channels(manifest)          # the ones the portal chose; refuses the wrong file
+
+eeg = channels.one("EEG")                   # the only EEG channel; an error if there are more
+eog = channels.one_or_none("EOG")           # for a type the recording may lack
+eeg_values = eeg.values("uV")               # a NumPy array at eeg.sample_rate, in microvolts
+
+events = my_method(eeg_values, eeg.sample_rate)          # your part: a list of Event
+save_event_blocks(manifest.outputs.events.path, events)  # the encoding the portal reads
 ```
 
 | Helper | What it does |
 |---|---|
 | `load_manifest(path)` | Reads the manifest and validates it into a typed `AnalysisManifest` |
-| `EdfSignals(file)` | Reads a recording: `signals` lists every signal's label, unit and sample rate, numbered as the manifest numbers them, and `read(indices)` returns the values of the signals asked for, each at its own sampling rate. It needs numpy: install `yousleep-common[edf-signals]` |
-| `select_channels(manifest, header_labels=...)` | Returns the channels the manifest names, by index, each with its `name`, `type`, `unit` and `slot`. The header labels passed in are compared with the manifest's `source_name` at each index. They must be those of every signal in the file, annotation signals included, as `EdfSignals` lists them. If they differ, the helper raises before any signal is read |
-| `channel_for_slot(selected, "EOG-L")` | Looks up a slot's channel by slot label, so that adding a slot to the configuration does not shift the ones after it |
+| `read_channels(manifest)` | Checks that the recording is the one the manifest describes and can be read, and returns the channels the portal chose. The script takes them by type (`one`, `one_or_none`, `of_type`) or by name (`slot`), and each reads its samples in the unit asked for. It needs numpy: install `yousleep-common[edf-signals]` |
 | `save_event_blocks(path, events)` | Encodes a list of `Event` as an events document and compresses it when the path ends in `.gz` |
 
 An environment that cannot accept the package's dependency floors can read and
 write the JSON directly. Both paths are supported.
 
-**Channels are selected by index, never by label.** A recording may repeat a
-label, and a user may rename a channel. An analysis that matches on a name can
-read a different signal than the one the portal selected, and then produces
-plausible results for the wrong data without raising an error.
-`select_channels` checks that the label at each index is the one the manifest
-names and rejects the file before any signal is read. Every example uses it.
-An analysis that does not use the helper should perform the same check.
+[Reading the channels](https://docs.yousleep.ai/components/common/analysis-authoring/#reading-the-channels)
+describes `read_channels` in full.
 
-**Amplitudes are scaled by the manifest's `unit`, never by assumption.** Recorders
-spell a unit in many ways, or leave it blank. The manifest gives the unit as the
-portal read it or a person corrected it, `NONE` when it is blank and `UNKNOWN` when
-it is not recognised. An analysis that depends on amplitudes should scale by `unit`
-and refuse a channel whose unit it cannot use, as the YASA example does.
+**Channels are found by their place in the file, never by label.** A recording may
+repeat a label, and a user may rename a channel. An analysis that matches on a name can
+read a different signal than the one the portal selected, and then produces plausible
+results for the wrong data without raising an error. `read_channels` finds each channel
+by the manifest's `index` and checks that the label there is the one the manifest names.
+An analysis with a reader of its own should do the same.
+
+**Units come from the manifest, never from an assumption.** Recorders spell a unit in
+many ways, or leave it blank. The manifest gives the unit as the portal read it or a
+person corrected it, and `values("uV")` converts from that one. State what a channel must
+measure in the configuration, `quantity: "voltage"` for example: the portal then passes no
+channel whose unit is unknown or of something else, and tells the user why.
 
 **Another reader works too, with care.** MNE and pyedflib leave an EDF+ file's
 annotation signals out of their numbering, and these may stand anywhere, so the

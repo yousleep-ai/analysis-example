@@ -21,7 +21,7 @@ cycler==0.12.1
     # via matplotlib
 decorator==5.3.1
     # via mne
-dnspython==2.8.0
+dnspython==2.9.2
     # via email-validator
 email-validator==2.3.0
     # via pydantic
@@ -99,7 +99,7 @@ pandas==3.0.6
     # via
     #   seaborn
     #   yasa
-pillow==12.3.0
+pillow==13.0.0
     # via matplotlib
 platformdirs==4.12.0
     # via pooch
@@ -153,5 +153,5 @@ urllib3==2.8.0
     # via requests
 yasa==0.7.0
     # via -r requirements.in
-yousleep-common==56.3.0
+yousleep-common==56.5.0
     # via -r requirements.in

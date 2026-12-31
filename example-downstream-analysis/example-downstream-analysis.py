@@ -10,23 +10,26 @@ wherever the upstream document has a "Sleep stage ?" event.
 
 # Import inbuilt packages
 import logging
+import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
 # Import third-party packages
-from yousleep_common.edf.signals import EdfSignals
 from yousleep_common.models.events import Event
 from yousleep_common.utils.event_blocks import (
     blocks_to_events,
     load_events_output,
     save_event_blocks,
 )
-from yousleep_common.utils.analysis import select_channels
+from yousleep_common.utils.analysis import UnreadableRecordingError, read_channels
 from yousleep_common.utils.manifest import load_manifest
 
 # Define module logger
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# The exit code for a recording that cannot be read; see the staging example.
+UNREADABLE = 18
 
 
 def parse_args():
@@ -61,7 +64,7 @@ def main():
     """
     The main analysis function which does roughly the following:
     1. Read the manifest.
-    2. Load the EDF file and validate its length matches the upstream events.
+    2. Check the EDF file it names, and that the upstream events match its length.
     3. Write 'EEG arousal' events wherever the upstream document has 'Sleep stage ?' events.
     """
     args = parse_args()
@@ -78,19 +81,17 @@ def main():
             "(the configuration must declare an events input)."
         )
 
-    # Read the EDF file the manifest names
+    # The channels the portal chose from the EDF file the manifest names; see the
+    # staging example for reading their samples, which this one does not need.
     recording = manifest.inputs.recording
     logger.info("Reading EDF file %s...", recording.path)
-    # By index, label-checked — see the staging example for why.
-    with open(recording.path, "rb") as file:
-        edf_file = EdfSignals(file)
-        labels = [signal.label for signal in edf_file.signals]
-        selected = select_channels(manifest, labels)
-        signals = edf_file.read([channel.index for channel in selected])
-
-    channel_names = [channel.name for channel in selected]
-    sampling_rate = edf_file.signals[selected[0].index].sample_rate
-    length_ms = int(signals[0].size / sampling_rate * 1000)
+    try:
+        channels = read_channels(manifest)
+    except UnreadableRecordingError as error:
+        logger.error("Cannot read the recording: %s", error)
+        sys.exit(UNREADABLE)
+    channel_names = [channel.name for channel in channels]
+    length_ms = recording.duration_ms
 
     # Load the upstream events. `load_events_output` reads the block document
     # and the flat event lists alike, and returns one canonical document.
